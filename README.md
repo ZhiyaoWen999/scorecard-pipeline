@@ -81,7 +81,7 @@
 ```bash
 python -m venv .venv
 source .venv/bin/activate
-pip install pandas numpy openpyxl statsmodels scikit-learn scipy matplotlib seaborn
+pip install -e .
 ```
 
 ## 使用方法
@@ -94,6 +94,12 @@ cp config.example.json config.json
 3. 运行 pipeline：
 ```bash
 python run_pipeline.py --config config.json
+```
+也可以：
+```bash
+python -m scorecard_pipeline --config config.json
+# 或（安装后）：
+scorecard-pipeline --config config.json
 ```
 
 ## 配置说明（节选）

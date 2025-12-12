@@ -1,41 +1,15 @@
-"""Command line entry for running the scorecard pipeline.
+"""Backwards-compatible CLI wrapper.
 
-Typical usage:
-    python run_pipeline.py --config config.json
+Preferred usage:
+  - `python -m scorecard_pipeline --config config.json`
+  - `scorecard-pipeline --config config.json` (after `pip install -e .`)
 
-The real `config.json` is ignored by git. For public sharing, copy
-`config.example.json` to `config.json` and fill in your own paths.
+This file is kept for convenience: `python run_pipeline.py --config config.json`.
 """
 
 from __future__ import annotations
 
-import argparse
-from pathlib import Path
-
-from scorecard_pipeline.config import load_config
-from scorecard_pipeline.pipeline import run_pipeline
-
-
-def main() -> None:
-    """Parse args, load config, and run the full pipeline."""
-    parser = argparse.ArgumentParser(description="Industrial scorecard development pipeline")
-    parser.add_argument(
-        "--config",
-        default="config.json",
-        help="Path to config json",
-    )
-    args = parser.parse_args()
-
-    config_path = Path(args.config)
-    if not config_path.exists():
-        # This makes the CLI friendly for people who only have the example config.
-        raise SystemExit(
-            f"Config file not found: {config_path}. "
-            "Copy `config.example.json` to `config.json` and fill in real data paths."
-        )
-    cfg = load_config(config_path)
-    artifacts = run_pipeline(cfg)
-    print(f"Report written to: {artifacts.output_path}")
+from scorecard_pipeline.cli import main
 
 
 if __name__ == "__main__":

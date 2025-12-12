@@ -5,13 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 
-import os
-import sys
-import time
 import warnings
-from contextlib import contextmanager
-from itertools import cycle
-from threading import Event, Thread
 
 import pandas as pd
 
@@ -36,154 +30,8 @@ from .report import (
 from .scoring import compute_scores, score_params
 from .selection import compute_vif, drop_correlated_features, stepwise_logit
 from .split import split_by_time
+from .utils.progress import stage
 from .woe import apply_woe, woe_table
-
-
-_STAGE_ICONS = {
-    "load": "[DATA]",
-    "eda": "[EDA]",
-    "split": "[SPLIT]",
-    "iv": "[IV]",
-    "binning": "[BIN]",
-    "selection": "[SELECT]",
-    "fit": "[MODEL]",
-    "score": "[SCORE]",
-    "metrics": "[METRIC]",
-    "export": "[EXPORT]",
-}
-
-_STAGE_COLORS = {
-    "load": "cyan",
-    "eda": "cyan",
-    "split": "blue",
-    "iv": "magenta",
-    "binning": "yellow",
-    "selection": "green",
-    "fit": "green",
-    "score": "cyan",
-    "metrics": "magenta",
-    "export": "white",
-}
-
-_COLOR_CODES = {
-    "reset": "\033[0m",
-    "bold": "\033[1m",
-    "cyan": "\033[36m",
-    "blue": "\033[34m",
-    "magenta": "\033[35m",
-    "yellow": "\033[33m",
-    "green": "\033[32m",
-    "white": "\033[37m",
-}
-
-def _progress_bar(step: int, total: int, width: int = 18) -> str:
-    filled = int(width * step / total)
-    return "[" + "=" * filled + " " * (width - filled) + "]"
-
-
-def _maybe_color(text: str, color: str | None, use_color: bool) -> str:
-    if not use_color:
-        return text
-    if os.environ.get("NO_COLOR"):
-        return text
-    if not sys.stdout.isatty():
-        return text
-    if color and color in _COLOR_CODES:
-        return f"{_COLOR_CODES['bold']}{_COLOR_CODES[color]}{text}{_COLOR_CODES['reset']}"
-    return text
-
-
-class _Spinner:
-    """Simple terminal spinner shown while a stage is running."""
-
-    def __init__(self, prefix: str, *, dynamic: bool) -> None:
-        self.prefix = prefix
-        self.dynamic = dynamic
-        self._stop = Event()
-        self._frames = cycle(["|", "/", "-", "\\"])
-        self._thread: Thread | None = None
-
-    def start(self) -> None:
-        if not self.dynamic:
-            return
-        self._thread = Thread(target=self._run, daemon=True)
-        self._thread.start()
-
-    def stop(self) -> None:
-        if not self.dynamic:
-            return
-        self._stop.set()
-        if self._thread is not None:
-            self._thread.join(timeout=1)
-
-    def _run(self) -> None:
-        while not self._stop.is_set():
-            frame = next(self._frames)
-            sys.stdout.write("\r" + self.prefix + " " + frame)
-            sys.stdout.flush()
-            time.sleep(0.12)
-
-
-@contextmanager
-def _stage(
-    stage_key: str,
-    step: int,
-    total_steps: int,
-    message: str,
-    *,
-    use_color: bool,
-    enable_spinner: bool = True,
-) -> None:
-    """Context manager that shows dynamic progress per stage.
-
-    When `enable_spinner=False`, the caller may use the yielded `update`
-    callback to render a sub-progress bar within the stage.
-    """
-    icon = _STAGE_ICONS.get(stage_key, "[*]")
-    color = _STAGE_COLORS.get(stage_key)
-    dynamic = sys.stdout.isatty()
-
-    start_bar = _progress_bar(step - 1, total_steps)
-    start_text = f"{start_bar} {step}/{total_steps} {icon} {message}"
-    start_text_colored = _maybe_color(start_text, color, use_color)
-
-    if dynamic:
-        # Print once without newline, then animate spinner.
-        sys.stdout.write(start_text_colored)
-        sys.stdout.flush()
-    else:
-        print(start_text_colored, flush=True)
-
-    def update(current: int, total: int, sub_message: str | None = None) -> None:
-        """Update sub-progress for long-running loops."""
-        if not dynamic:
-            return
-        sub_bar = _progress_bar(current, total, width=12)
-        suffix = f" {sub_bar} {current}/{total}"
-        if sub_message:
-            suffix += f" {sub_message}"
-        line = _maybe_color(start_text + suffix, color, use_color)
-        sys.stdout.write("\r" + line + "\033[K")
-        sys.stdout.flush()
-
-    spinner = _Spinner(start_text_colored, dynamic=dynamic and enable_spinner)
-    spinner.start()
-    t0 = time.time()
-    try:
-        yield update
-    finally:
-        spinner.stop()
-        elapsed = time.time() - t0
-        done_bar = _progress_bar(step, total_steps)
-        done_text = f"{done_bar} {step}/{total_steps} {icon} {message} done ({elapsed:.1f}s)"
-        done_text_colored = _maybe_color(done_text, color, use_color)
-        if dynamic:
-            # Overwrite the spinner line and clear remainder.
-            sys.stdout.write("\r" + done_text_colored + "\033[K\n")
-            sys.stdout.flush()
-        else:
-            print(done_text_colored, flush=True)
-
 
 @dataclass
 class PipelineArtifacts:
@@ -209,7 +57,7 @@ def run_pipeline(cfg: PipelineConfig) -> PipelineArtifacts:
 
     # 1) Load data and map target to {0,1}.
     step += 1
-    with _stage("load", step, total_steps, "Load data & clean target", use_color=use_color):
+    with stage("load", step, total_steps, "Load data & clean target", use_color=use_color):
         df = load_raw_data(cfg)
         df = clean_target(df, cfg)
         if cfg.target_col != "target":
@@ -218,12 +66,12 @@ def run_pipeline(cfg: PipelineConfig) -> PipelineArtifacts:
     # 2) EDA (optional).
     if getattr(cfg, "run_eda", True):
         step += 1
-        with _stage("eda", step, total_steps, "Run EDA summary & plots", use_color=use_color):
+        with stage("eda", step, total_steps, "Run EDA summary & plots", use_color=use_color):
             run_eda(df, cfg)
 
     # 3) Time split.
     step += 1
-    with _stage("split", step, total_steps, "Time split train/valid/oot", use_color=use_color):
+    with stage("split", step, total_steps, "Time split train/valid/oot", use_color=use_color):
         df_model, df_oot = split_by_time(df, cfg)
         train_raw = df_model[df_model["split"] == "train"].copy()
         valid_raw = df_model[df_model["split"] == "valid"].copy()
@@ -231,7 +79,7 @@ def run_pipeline(cfg: PipelineConfig) -> PipelineArtifacts:
 
     # 4) Coarse IV screening on numerical columns.
     step += 1
-    with _stage("iv", step, total_steps, "Coarse IV screening", use_color=use_color, enable_spinner=False) as update:
+    with stage("iv", step, total_steps, "Coarse IV screening", use_color=use_color, enable_spinner=False) as update:
         drop_cols = {"target", cfg.date_col, "split"} | set(cfg.id_cols)
         numeric_cols = [c for c in df_model.select_dtypes(include="number").columns if c not in drop_cols]
 
@@ -247,7 +95,7 @@ def run_pipeline(cfg: PipelineConfig) -> PipelineArtifacts:
 
     # 5) Supervised binning + WOE/IV per feature.
     step += 1
-    with _stage("binning", step, total_steps, "Binning + WOE transform", use_color=use_color, enable_spinner=False) as update:
+    with stage("binning", step, total_steps, "Binning + WOE transform", use_color=use_color, enable_spinner=False) as update:
         edges_map = {}
         woe_tables = {}
         total_feats = len(iv_keep)
@@ -273,7 +121,7 @@ def run_pipeline(cfg: PipelineConfig) -> PipelineArtifacts:
 
     # 6) Correlation pruning + stepwise selection.
     step += 1
-    with _stage("selection", step, total_steps, "Correlation pruning + stepwise selection", use_color=use_color):
+    with stage("selection", step, total_steps, "Correlation pruning + stepwise selection", use_color=use_color):
         feat_woe_cols = list(train_woe.columns)
         keep_corr, _ = drop_correlated_features(train_woe, feat_woe_cols, cfg.corr_threshold)
 
@@ -292,7 +140,7 @@ def run_pipeline(cfg: PipelineConfig) -> PipelineArtifacts:
 
     # 7) Fit statsmodels Logit.
     step += 1
-    with _stage("fit", step, total_steps, "Fit statsmodels Logit", use_color=use_color):
+    with stage("fit", step, total_steps, "Fit statsmodels Logit", use_color=use_color):
         X_train = train_woe[selected].fillna(0)
         y_train = train_raw["target"]
         X_valid = valid_woe[selected].fillna(0)
@@ -318,7 +166,7 @@ def run_pipeline(cfg: PipelineConfig) -> PipelineArtifacts:
 
     # 8) Score transformation + metrics/plots.
     step += 1
-    with _stage("score", step, total_steps, "Score scaling & metrics", use_color=use_color):
+    with stage("score", step, total_steps, "Score scaling & metrics", use_color=use_color):
         factor, offset = score_params(cfg.pdo, cfg.base_score, cfg.base_odds_good_bad)
 
         train_scores = compute_scores(sm_model, X_train, factor=factor, offset=offset)
@@ -379,7 +227,7 @@ def run_pipeline(cfg: PipelineConfig) -> PipelineArtifacts:
 
     # 9) Export Excel report.
     step += 1
-    with _stage("export", step, total_steps, "Export Excel report", use_color=use_color):
+    with stage("export", step, total_steps, "Export Excel report", use_color=use_color):
         vif_df = compute_vif(train_woe, selected)
         coefs = sm_model.params
 
