@@ -1,3 +1,11 @@
+"""Feature selection helpers.
+
+Includes:
+  - correlation-based pruning
+  - stepwise logistic regression by p-values
+  - VIF calculation
+"""
+
 from __future__ import annotations
 
 from collections.abc import Sequence
@@ -9,6 +17,11 @@ from statsmodels.stats.outliers_influence import variance_inflation_factor
 
 
 def drop_correlated_features(df_woe: pd.DataFrame, features: Sequence[str], threshold: float) -> tuple[list[str], list[str]]:
+    """Greedy correlation pruning.
+
+    Keeps the first feature, then drops any candidate that has correlation
+    >= threshold with any already-kept feature.
+    """
     keep: list[str] = []
     dropped: list[str] = []
     for col in features:
@@ -34,6 +47,7 @@ def stepwise_logit(
     exclude_p: float,
     max_feats: int,
 ) -> list[str]:
+    """Bidirectional stepwise selection using statsmodels Logit p-values."""
     selected: list[str] = []
     remaining = list(candidates)
     changed = True
@@ -41,6 +55,7 @@ def stepwise_logit(
         changed = False
         best_p = None
         best_feat = None
+        # Forward step: try adding the candidate with smallest p-value.
         for feat in remaining:
             feats = selected + [feat]
             try:
@@ -57,6 +72,7 @@ def stepwise_logit(
             remaining.remove(best_feat)
             changed = True
 
+        # Backward step: remove any selected feature with p >= exclude_p.
         while selected:
             try:
                 model = sm.Logit(y, sm.add_constant(X[selected])).fit(disp=False)
@@ -74,9 +90,9 @@ def stepwise_logit(
 
 
 def compute_vif(df_woe: pd.DataFrame, features: Sequence[str]) -> pd.DataFrame:
+    """Compute VIF for each feature (after WOE)."""
     X = df_woe[list(features)].fillna(0)
     vifs = []
     for i, col in enumerate(X.columns):
         vifs.append({"Stat_index": col, "VIF": float(variance_inflation_factor(X.values, i))})
     return pd.DataFrame(vifs)
-

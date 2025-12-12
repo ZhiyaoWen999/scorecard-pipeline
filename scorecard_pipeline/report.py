@@ -1,3 +1,9 @@
+"""Excel report builders.
+
+Each `build_*` function creates one sheet aligned to the template.
+`export_report` writes all sheets and applies numeric formatting.
+"""
+
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -14,6 +20,7 @@ from .metrics import psi
 
 @dataclass
 class ReportArtifacts:
+    """Output of report export."""
     output_path: Path
     sheets: dict[str, pd.DataFrame]
 
@@ -31,28 +38,37 @@ def _template_columns(cfg: PipelineConfig) -> dict[str, list[str]]:
 
 
 def build_basic_sheet(sm_model, y_train: pd.Series, cut_method: str) -> pd.DataFrame:
+    """Basic model statistics sheet."""
+    def _get_num(attr: str) -> float:
+        val = getattr(sm_model, attr, np.nan)
+        try:
+            return float(val)
+        except Exception:
+            return np.nan
+
     rows = [
-        {"Stat_index": "AIC", "val": round(sm_model.aic, 6)},
-        {"Stat_index": "BIC", "val": round(sm_model.bic, 6)},
-        {"Stat_index": "Cov_type", "val": sm_model.cov_type},
+        {"Stat_index": "AIC", "val": round(_get_num("aic"), 6)},
+        {"Stat_index": "BIC", "val": round(_get_num("bic"), 6)},
+        {"Stat_index": "Cov_type", "val": getattr(sm_model, "cov_type", "")},
         {"Stat_index": "Cut merhod", "val": cut_method},
         {"Stat_index": "Dep. Variable", "val": "target"},
-        {"Stat_index": "Df Model", "val": int(sm_model.df_model)},
-        {"Stat_index": "Df Residuals", "val": int(sm_model.df_resid)},
-        {"Stat_index": "LL-Null", "val": round(sm_model.llnull, 6)},
-        {"Stat_index": "Log-Likelihood", "val": round(sm_model.llf, 6)},
-        {"Stat_index": "No. Observations", "val": int(sm_model.nobs)},
-        {"Stat_index": "Pseudo R-squ.", "val": round(sm_model.prsquared, 6)},
+        {"Stat_index": "Df Model", "val": int(_get_num("df_model")) if not np.isnan(_get_num("df_model")) else np.nan},
+        {"Stat_index": "Df Residuals", "val": int(_get_num("df_resid")) if not np.isnan(_get_num("df_resid")) else np.nan},
+        {"Stat_index": "LL-Null", "val": round(_get_num("llnull"), 6)},
+        {"Stat_index": "Log-Likelihood", "val": round(_get_num("llf"), 6)},
+        {"Stat_index": "No. Observations", "val": int(_get_num("nobs")) if not np.isnan(_get_num("nobs")) else np.nan},
+        {"Stat_index": "Pseudo R-squ.", "val": round(_get_num("prsquared"), 6)},
         {"Stat_index": "Sample bad rate", "val": round(float(y_train.mean()), 6)},
     ]
     return pd.DataFrame(rows)
 
 
 def build_summary_sheet(sm_model, train_woe: pd.DataFrame, features: Sequence[str]) -> pd.DataFrame:
-    params = sm_model.params
-    bse = sm_model.bse
-    tvalues = sm_model.tvalues
-    pvalues = sm_model.pvalues
+    """Parameter summary sheet, matching the template schema."""
+    params = getattr(sm_model, "params", pd.Series(dtype=float))
+    bse = getattr(sm_model, "bse", pd.Series(dtype=float))
+    tvalues = getattr(sm_model, "tvalues", pd.Series(dtype=float))
+    pvalues = getattr(sm_model, "pvalues", pd.Series(dtype=float))
     rows = []
     for para in ["Intercept"] + list(features):
         if para == "Intercept":
@@ -97,6 +113,7 @@ def build_summary_sheet(sm_model, train_woe: pd.DataFrame, features: Sequence[st
 
 
 def build_iv_sheet(woe_tables: dict[str, pd.DataFrame]) -> pd.DataFrame:
+    """IV summary sheet for selected features."""
     rows = []
     for feat, tab in woe_tables.items():
         rows.append({"Para": 0, "Var_name": feat, "IV_sum": float(tab["iv_seg"].sum())})
@@ -104,6 +121,7 @@ def build_iv_sheet(woe_tables: dict[str, pd.DataFrame]) -> pd.DataFrame:
 
 
 def build_corr_sheet(train_woe: pd.DataFrame, features: Sequence[str]) -> pd.DataFrame:
+    """Correlation matrix of WOE features used in the model."""
     corr = train_woe[list(features)].corr()
     corr.insert(0, "Stat_index", corr.index)
     return corr.reset_index(drop=True)
@@ -117,6 +135,12 @@ def build_model_score_card_sheet(
     coefs: pd.Series,
     factor: float,
 ) -> pd.DataFrame:
+    """Detailed scorecard table per feature/bin.
+
+    For each selected WOE feature:
+      - count good/bad in train/test
+      - compute WOE, score contribution, PSI
+    """
     rows: list[dict[str, Any]] = []
     train_total = len(train_raw)
     train_bad_total = float(train_raw["target"].sum())
@@ -135,6 +159,7 @@ def build_model_score_card_sheet(
         grp_num = len(table)
 
         def _bin_stats(df_in: pd.DataFrame) -> pd.DataFrame:
+            """Count samples/bads/goods for each bin label."""
             binned = pd.cut(df_in[base_feat], bins=edges, include_lowest=True, duplicates="drop")
             agg = (
                 pd.DataFrame({"bin": binned.astype(object).fillna("MISSING"), "target": df_in["target"]})
@@ -199,6 +224,7 @@ def build_model_score_card_sheet(
 
 
 def build_score_group_sheet(train_df: pd.DataFrame, test_df: pd.DataFrame, percentiles: Sequence[int]) -> pd.DataFrame:
+    """Score group performance table (deciles by default)."""
     edges = np.unique(np.percentile(train_df["score"], percentiles))
     base_total = len(train_df)
     base_bad_total = float(train_df["target"].sum())
@@ -275,6 +301,7 @@ def build_score_group_sheet(train_df: pd.DataFrame, test_df: pd.DataFrame, perce
 
 
 def build_ks_curve_sheet(df_scored: pd.DataFrame) -> pd.DataFrame:
+    """KS curve raw points for a scored dataset."""
     df_sorted = df_scored.sort_values("preds0", ascending=True).reset_index(drop=True)
     df_sorted["Good_count"] = (df_sorted["target"] == 0).astype(int)
     df_sorted["Bad_count"] = (df_sorted["target"] == 1).astype(int)
@@ -287,6 +314,7 @@ def build_ks_curve_sheet(df_scored: pd.DataFrame) -> pd.DataFrame:
 
 
 def build_normal_distribution_sheet(df_scored: pd.DataFrame, bin_width: int) -> pd.DataFrame:
+    """Score distribution + normal fit for plotting/reporting."""
     scores = df_scored["score"].dropna()
     if scores.empty:
         return pd.DataFrame(columns=["index", "Normal", "Frequency", "normal_pdf", "Bad_count"])
@@ -315,24 +343,18 @@ def build_normal_distribution_sheet(df_scored: pd.DataFrame, bin_width: int) -> 
 
 
 def export_report(cfg: PipelineConfig, sheets: dict[str, pd.DataFrame]) -> ReportArtifacts:
+    """Write all sheets to Excel and enforce 2-decimal display."""
     cfg.output_path.parent.mkdir(parents=True, exist_ok=True)
     template_cols = _template_columns(cfg)
 
     aligned: dict[str, pd.DataFrame] = {}
-    for name, cols in template_cols.items():
-        df = sheets.get(name)
-        if df is None:
-            df_out = pd.DataFrame(columns=cols)
-            df_out = _align_to_template(df_out, cols)
-        else:
-            if name in {"Corr", "train", "test"}:
-                df_out = df.copy()
-            else:
-                df_out = _align_to_template(df, cols)
-
+    def _format_df(df_in: pd.DataFrame) -> pd.DataFrame:
+        """Fill numeric NaNs with 0 and round to 2 decimals."""
+        df_out = df_in.copy()
         num_cols = df_out.select_dtypes(include="number").columns
         if len(num_cols) > 0:
-            df_out[num_cols] = df_out[num_cols].astype(float).round(2)
+            # Replace numeric NaNs with 0.00 before rounding/export so Excel shows 0.00.
+            df_out[num_cols] = df_out[num_cols].astype(float).fillna(0.0).round(2)
 
         # Handle mixed object columns (e.g. Basic.val) that contain some numerics.
         for col in df_out.columns:
@@ -343,8 +365,30 @@ def export_report(cfg: PipelineConfig, sheets: dict[str, pd.DataFrame]) -> Repor
                 mask = numeric.notna()
                 if mask.any():
                     df_out.loc[mask, col] = numeric[mask].round(2)
+        return df_out
 
-        aligned[name] = df_out
+    # 1) Template sheets in template order.
+    for name, cols in template_cols.items():
+        df = sheets.get(name)
+        if df is None:
+            df_out = pd.DataFrame(columns=cols)
+            df_out = _align_to_template(df_out, cols)
+        else:
+            if name in {"Corr", "train", "test"}:
+                df_out = df.copy()
+            else:
+                df_out = _align_to_template(df, cols)
+        aligned[name] = _format_df(df_out)
+
+    # 2) Extra sheets (not in template) appended afterwards.
+    for name, df in sheets.items():
+        if name in aligned:
+            continue
+        if df is None:
+            df_out = pd.DataFrame()
+        else:
+            df_out = df.copy()
+        aligned[name] = _format_df(df_out)
 
     with pd.ExcelWriter(cfg.output_path, engine="openpyxl") as writer:
         for name, df in aligned.items():

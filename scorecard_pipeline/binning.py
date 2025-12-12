@@ -1,3 +1,12 @@
+"""Binning and coarse IV utilities.
+
+This module supports multiple binning strategies for numerical variables:
+  - chi2: Chi-square merge (supervised)
+  - equal_width: uniform width bins
+  - equal_freq / quantile: uniform frequency bins
+  - tree: decision-tree supervised bins
+"""
+
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -9,6 +18,7 @@ from sklearn.tree import DecisionTreeClassifier
 
 
 def chi2_two_bin(good1: int, bad1: int, good2: int, bad2: int) -> float:
+    """Compute chi-square statistic between two adjacent bins."""
     total = good1 + bad1 + good2 + bad2
     if total == 0:
         return np.inf
@@ -31,6 +41,13 @@ def chi_merge(
     init_bins: int = 20,
     min_bin_pct: float = 0.05,
 ) -> list[float] | None:
+    """Chi-square based binning.
+
+    Steps:
+      1) Start from quantile pre-bins (init_bins).
+      2) Merge too-small bins (< min_bin_pct).
+      3) Iteratively merge the pair with smallest chi2 until <= max_bins.
+    """
     data = pd.DataFrame({"x": series, "y": y}).dropna()
     if data.empty:
         return None
@@ -40,6 +57,7 @@ def chi_merge(
         return None
     bins: list[dict[str, float | int]] = []
     for interval, grp in data.groupby(cats):
+        # Each pre-bin keeps good/bad/count for chi2 merge.
         bins.append(
             {
                 "left": float(interval.left),
@@ -61,6 +79,7 @@ def chi_merge(
         else:
             i += 1
 
+    # Merge smallest-chi2 neighbors until reaching max_bins.
     while len(bins) > max_bins:
         chi_values = []
         for i in range(len(bins) - 1):
@@ -87,6 +106,10 @@ def chi_merge(
 
 
 def compute_coarse_iv(series: pd.Series, y: pd.Series, bins: int = 10) -> float | None:
+    """Compute a coarse IV using quantile bins.
+
+    Used for fast screening before expensive supervised binning.
+    """
     data = pd.DataFrame({"x": series, "y": y}).dropna(subset=["x", "y"])
     total_good = int((data["y"] == 0).sum())
     total_bad = int((data["y"] == 1).sum())
@@ -110,6 +133,7 @@ def compute_coarse_iv(series: pd.Series, y: pd.Series, bins: int = 10) -> float 
 
 
 def equal_width_edges(series: pd.Series, *, max_bins: int) -> list[float] | None:
+    """Equal-width bin edges."""
     data = series.dropna()
     if data.empty:
         return None
@@ -123,6 +147,7 @@ def equal_width_edges(series: pd.Series, *, max_bins: int) -> list[float] | None
 
 
 def equal_freq_edges(series: pd.Series, *, max_bins: int) -> list[float] | None:
+    """Equal-frequency (quantile) bin edges."""
     data = series.dropna()
     if data.empty:
         return None
@@ -143,6 +168,11 @@ def tree_edges(
     min_samples_leaf_pct: float,
     random_state: int = 42,
 ) -> list[float] | None:
+    """Decision-tree supervised bin edges.
+
+    The tree is trained on a single feature vs target and split thresholds
+    are used as bin cut points.
+    """
     data = pd.DataFrame({"x": series, "y": y}).dropna()
     if data.empty:
         return None
@@ -150,6 +180,7 @@ def tree_edges(
     yv = data["y"].values
     if np.nanmin(x) == np.nanmax(x):
         return None
+    # Ensure each leaf has enough samples to avoid overfitting.
     min_samples_leaf = max(1, int(len(data) * min_samples_leaf_pct))
     clf = DecisionTreeClassifier(
         max_leaf_nodes=max_bins,
@@ -179,6 +210,7 @@ def build_binning_edges(
     chi_min_bin_pct: float = 0.05,
     tree_min_samples_leaf_pct: float = 0.05,
 ) -> list[float] | None:
+    """Dispatch binning edges by method name."""
     m = method.lower()
     if m in {"chi2", "chi", "chisq", "chi_square"}:
         return chi_merge(series, y, max_bins=chi_max_bins, init_bins=chi_init_bins, min_bin_pct=chi_min_bin_pct)

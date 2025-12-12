@@ -26,6 +26,19 @@
   "base_score": 600,
   "base_odds_good_bad": 50,
   "score_bin_width": 25,
-  "score_group_percentiles": [0, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100]
+  "score_group_percentiles": [0, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100],
+  "save_plots": true,
+  "plot_dir": "output/figures",
+  "suppress_warnings": true,
+  "use_color": true,
+  "run_eda": true,
+  "eda_output_path": "output/eda_report.xlsx",
+  "eda_plot_dir": "output/eda_figures",
+  "eda_top_n_corr": 10,
+  "eda_max_categories": 20,
+  "eda_time_freq": "M",
+  "regularization": "none",
+  "reg_alpha": 0.0,
+  "coef_sign_constraints": {},
+  "max_sign_iter": 5
 }
-

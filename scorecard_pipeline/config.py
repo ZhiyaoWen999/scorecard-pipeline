@@ -1,13 +1,35 @@
+"""Pipeline configuration.
+
+All parameters are stored in a JSON file and loaded into a strongly typed
+`PipelineConfig`. The example config (`config.example.json`) contains only
+placeholder paths; your local `config.json` should be git‑ignored.
+"""
+
 from __future__ import annotations
 
 import json
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Sequence
+from typing import Any, Mapping, Sequence
 
 
 @dataclass(frozen=True)
 class PipelineConfig:
+    """All hyper-parameters and file paths needed by the pipeline.
+
+    Paths:
+      - data_path: wide-table modeling data (Excel)
+      - template_path: Excel report template
+      - output_path: where to write the final report
+
+    Modeling:
+      - target_col / exclude_target_values / bad_target_values
+      - date_col / oot_days / train_time_quantile
+      - iv_* for coarse IV screening
+      - binning_method and *_bins for binning
+      - corr_threshold and stepwise_* for selection
+      - pdo/base_score/base_odds_good_bad for score scaling
+    """
     data_path: Path
     template_path: Path
     output_path: Path
@@ -36,14 +58,33 @@ class PipelineConfig:
     base_odds_good_bad: float
     score_bin_width: int
     score_group_percentiles: Sequence[int]
+    save_plots: bool = True
+    plot_dir: Path | None = None
+    suppress_warnings: bool = True
+    use_color: bool = True
+    run_eda: bool = True
+    eda_output_path: Path | None = None
+    eda_plot_dir: Path | None = None
+    eda_top_n_corr: int = 10
+    eda_max_categories: int = 20
+    eda_time_freq: str = "M"
+    regularization: str = "none"
+    reg_alpha: float = 0.0
+    coef_sign_constraints: Mapping[str, int] | None = None
+    max_sign_iter: int = 5
 
 
 def _as_path(val: str | Path) -> Path:
+    """Convert json string to Path."""
     return val if isinstance(val, Path) else Path(val)
 
 
 def load_config(path: Path) -> PipelineConfig:
+    """Load PipelineConfig from a json file."""
     data = json.loads(path.read_text(encoding="utf-8"))
+    plot_dir_val = data.get("plot_dir")
+    eda_output_val = data.get("eda_output_path")
+    eda_plot_val = data.get("eda_plot_dir")
     return PipelineConfig(
         data_path=_as_path(data["data_path"]),
         template_path=_as_path(data["template_path"]),
@@ -73,4 +114,18 @@ def load_config(path: Path) -> PipelineConfig:
         base_odds_good_bad=float(data.get("base_odds_good_bad", 50)),
         score_bin_width=int(data.get("score_bin_width", 25)),
         score_group_percentiles=data.get("score_group_percentiles", list(range(0, 101, 10))),
+        save_plots=bool(data.get("save_plots", True)),
+        plot_dir=_as_path(plot_dir_val) if plot_dir_val else None,
+        suppress_warnings=bool(data.get("suppress_warnings", True)),
+        use_color=bool(data.get("use_color", True)),
+        run_eda=bool(data.get("run_eda", True)),
+        eda_output_path=_as_path(eda_output_val) if eda_output_val else None,
+        eda_plot_dir=_as_path(eda_plot_val) if eda_plot_val else None,
+        eda_top_n_corr=int(data.get("eda_top_n_corr", 10)),
+        eda_max_categories=int(data.get("eda_max_categories", 20)),
+        eda_time_freq=str(data.get("eda_time_freq", "M")),
+        regularization=str(data.get("regularization", "none")).lower(),
+        reg_alpha=float(data.get("reg_alpha", 0.0)),
+        coef_sign_constraints=data.get("coef_sign_constraints"),
+        max_sign_iter=int(data.get("max_sign_iter", 5)),
     )

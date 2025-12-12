@@ -1,3 +1,5 @@
+"""WOE/IV computation and transformation."""
+
 from __future__ import annotations
 
 from typing import Any
@@ -7,6 +9,7 @@ import pandas as pd
 
 
 def woe_table(series: pd.Series, y: pd.Series, bin_edges: list[float]) -> pd.DataFrame:
+    """Compute good/bad counts, WOE and IV per bin."""
     binned = pd.cut(series, bins=bin_edges, include_lowest=True, duplicates="drop").astype(object)
     tmp = pd.DataFrame({"bin": binned, "y": y})
     tmp.loc[tmp["bin"].isna(), "bin"] = "MISSING"
@@ -22,10 +25,10 @@ def woe_table(series: pd.Series, y: pd.Series, bin_edges: list[float]) -> pd.Dat
 
 
 def apply_woe(df: pd.DataFrame, edges_map: dict[str, list[float]], woe_map: dict[str, pd.Series]) -> pd.DataFrame:
+    """Apply pre-fitted binning + WOE map to a dataframe."""
     out = pd.DataFrame(index=df.index)
     for feat, edges in edges_map.items():
         binned = pd.cut(df[feat], bins=edges, include_lowest=True, duplicates="drop").astype(object)
         binned = binned.fillna("MISSING")
         out[f"{feat}_woe"] = binned.map(woe_map[feat])
     return out
-
